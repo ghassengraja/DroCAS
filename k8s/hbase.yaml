@@ -1,0 +1,322 @@
+apiVersion: v1
+kind: ConfigMap
+metadata:
+  name: hbase-config
+  namespace: drocas
+  labels:
+    app: hbase
+data:
+  hbase-site.xml: |
+    <configuration>
+      <property>
+        <name>hbase.rootdir</name>
+        <value>hdfs://namenode.drocas.svc.cluster.local:9000/hbase</value>
+      </property>
+      <property>
+        <name>hbase.cluster.distributed</name>
+        <value>true</value>
+      </property>
+      <property>
+        <name>hbase.zookeeper.quorum</name>
+        <value>zookeeper.drocas.svc.cluster.local</value>
+      </property>
+      <property>
+        <name>hbase.zookeeper.property.clientPort</name>
+        <value>2181</value>
+      </property>
+      <property>
+        <name>hbase.master</name>
+        <value>hbase-master-0.hbase-master.drocas.svc.cluster.local:16000</value>
+      </property>
+      <!-- Ensure regionservers register with correct host/IP and avoid slow reverse-DNS lookups -->
+      <property>
+        <name>hbase.regionserver.hostname.disable.master.reversedns</name>
+        <value>true</value>
+      </property>
+      <!-- Bind regionserver IPC to all interfaces so kube-probe and master contact succeed -->
+      <property>
+        <name>hbase.regionserver.ipc.address</name>
+        <value>0.0.0.0</value>
+      </property>
+    </configuration>
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hbase-master
+  namespace: drocas
+  labels:
+    app: hbase-master
+spec:
+  serviceName: "hbase-master"
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hbase-master
+  template:
+    metadata:
+      labels:
+        app: hbase-master
+    spec:
+      initContainers:
+        - name: wait-zookeeper
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for Zookeeper..."
+              for i in $(seq 1 60); do
+                if nc -z zookeeper-headless.drocas.svc.cluster.local 2181; then
+                  echo "Zookeeper ready!"
+                  exit 0
+                fi
+                sleep 5
+              done
+              echo "Zookeeper timeout!"
+              exit 1
+        - name: wait-namenode
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              echo "Waiting for NameNode..."
+              for i in $(seq 1 60); do
+                if nc -z namenode.drocas.svc.cluster.local 9000; then
+                  echo "NameNode ready!"
+                  exit 0
+                fi
+                sleep 5
+              done
+              echo "NameNode timeout!"
+              exit 1
+      containers:
+        - name: hbase-master
+          image: ggraja/geomesa-hbase:1.1
+          command: ["/entrypoint.sh", "master"]
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 16000
+              name: rpc
+            - containerPort: 16010
+              name: webui
+          env:
+            - name: HBASE_MANAGES_ZK
+              value: "false"
+          volumeMounts:
+            - name: master-data
+              mountPath: /opt/hbase-2.2.6/data
+            - name: hbase-config-volume
+              mountPath: /opt/hbase-2.2.6/conf/hbase-site.xml
+              subPath: hbase-site.xml
+          resources:
+            requests:
+              memory: "4Gi"
+              cpu: "2000m"
+            limits:
+              memory: "16Gi"
+              cpu: "4000m"
+          livenessProbe:
+            httpGet:
+              path: /master-status
+              port: 16010
+            initialDelaySeconds: 180
+            periodSeconds: 20
+            failureThreshold: 10
+          readinessProbe:
+            httpGet:
+              path: /master-status
+              port: 16010
+            initialDelaySeconds: 90
+            periodSeconds: 10
+      volumes:
+        - name: hbase-config-volume
+          configMap:
+            name: hbase-config
+            items:
+              - key: hbase-site.xml
+                path: hbase-site.xml
+  volumeClaimTemplates:
+    - metadata:
+        name: master-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hbase-master
+  namespace: drocas
+  labels:
+    app: hbase-master
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: hbase-master
+  ports:
+    - name: rpc
+      port: 16000
+      targetPort: 16000
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hbase-master-ui
+  namespace: drocas
+  labels:
+    app: hbase-master
+spec:
+  type: NodePort
+  selector:
+    app: hbase-master
+  ports:
+    - name: webui
+      port: 16010
+      targetPort: 16010
+      nodePort: 31010
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: hbase-regionserver
+  namespace: drocas
+  labels:
+    app: hbase-regionserver
+spec:
+  serviceName: hbase-regionserver-headless
+  replicas: 1
+  selector:
+    matchLabels:
+      app: hbase-regionserver
+  template:
+    metadata:
+      labels:
+        app: hbase-regionserver
+    spec:
+      initContainers:
+        - name: wait-zookeeper
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              for i in $(seq 1 60); do
+                if nc -z zookeeper-headless.drocas.svc.cluster.local 2181; then
+                  exit 0
+                fi
+                sleep 5
+              done
+              exit 1
+        - name: wait-hbase-master
+          image: busybox:1.36
+          command:
+            - sh
+            - -c
+            - |
+              for i in $(seq 1 60); do
+                if nc -z hbase-master.drocas.svc.cluster.local 16000 2>/dev/null || nc -z hbase-master-0.hbase-master.drocas.svc.cluster.local 16000 2>/dev/null; then
+                  echo "HBase Master RPC ready!"
+                  exit 0
+                fi
+                sleep 5
+              done
+              echo "HBase Master RPC not ready"
+              exit 1
+      containers:
+        - name: hbase-regionserver
+          image: ggraja/geomesa-hbase:1.1
+          command: ["/entrypoint.sh", "regionserver"]
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 16020
+              name: rpc
+            - containerPort: 16030
+              name: webui
+          env:
+            - name: HBASE_MANAGES_ZK
+              value: "false"
+            - name: HBASE_REGIONSERVER_HOSTNAME
+              valueFrom:
+                fieldRef:
+                  fieldPath: status.podIP
+          volumeMounts:
+            - name: hbase-config-volume
+              mountPath: /opt/hbase-2.2.6/conf/hbase-site.xml
+              subPath: hbase-site.xml
+            - name: regionserver-data
+              mountPath: /opt/hbase-2.2.6/data
+          resources:
+            requests:
+              memory: "8Gi"
+              cpu: "4000m"
+            limits:
+              memory: "24Gi"
+              cpu: "8000m"
+          livenessProbe:
+            tcpSocket:
+              port: 16020
+            initialDelaySeconds: 120
+            periodSeconds: 20
+          readinessProbe:
+            tcpSocket:
+              port: 16020
+            initialDelaySeconds: 30
+            periodSeconds: 10
+            failureThreshold: 6
+      volumes:
+        - name: hbase-config-volume
+          configMap:
+            name: hbase-config
+            items:
+              - key: hbase-site.xml
+                path: hbase-site.xml
+  volumeClaimTemplates:
+    - metadata:
+        name: regionserver-data
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hbase-regionserver-headless
+  namespace: drocas
+  labels:
+    app: hbase-regionserver
+spec:
+  clusterIP: None
+  publishNotReadyAddresses: true
+  selector:
+    app: hbase-regionserver
+  ports:
+    - name: rpc
+      port: 16020
+      targetPort: 16020
+    - name: webui
+      port: 16030
+      targetPort: 16030
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: hbase-regionserver
+  namespace: drocas
+  labels:
+    app: hbase-regionserver
+spec:
+  type: NodePort
+  selector:
+    app: hbase-regionserver
+  ports:
+    - name: webui
+      port: 16030
+      targetPort: 16030
+      nodePort: 31030

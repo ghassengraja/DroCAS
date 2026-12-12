@@ -1,0 +1,79 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: drocas-standalone-cropper
+  namespace: drocas
+  labels:
+    app: drocas-standalone-cropper
+    component: reference-cropper
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: drocas-standalone-cropper
+  template:
+    metadata:
+      labels:
+        app: drocas-standalone-cropper
+        component: reference-cropper
+    spec:
+      containers:
+        - name: cropper
+          image: ggraja/geotrellis-spark-master:1.2
+          imagePullPolicy: IfNotPresent
+          command:
+            - /bin/bash
+            - -c
+            - |
+              jar=/datapc/jars/drocas-standalone-cropper-assembly-0.1.0.jar
+              if [ ! -f "$jar" ]; then
+                echo "Build and install standalone JAR first" >&2
+                exit 1
+              fi
+              exec java -Xms512M -Xmx4G -XX:+UseG1GC -cp "$jar" drocas.cropper.StandaloneCloudCropper
+          env:
+            - name: KAFKA_BROKERS
+              value: "kafka-0.kafka.drocas.svc.cluster.local:9092"
+            - name: INPUT_TOPIC
+              value: "uav"
+            - name: OUTPUT_TOPIC
+              value: "croped_sat"
+            - name: ZK_QUORUM
+              value: "zookeeper.drocas.svc.cluster.local"
+            - name: ZK_PORT
+              value: "2181"
+            - name: HBASE_ATTR_TABLE
+              value: "attri"
+            - name: PYRAMID_LAYER_NAME
+              value: "satellite_pyramid"
+            - name: LEGACY_LAYER_NAME
+              value: "satellite"
+            # Serve zoom 1 from the four ingested overview levels.
+            - name: RESOLUTION_MODE
+              value: "fixed"
+            - name: FIXED_ZOOM
+              value: "1"
+            # Replace these reference-camera values with your camera's measurements in millimetres.
+            - name: CAMERA_SENSOR_WIDTH_MM
+              value: "6.4"
+            - name: CAMERA_SENSOR_HEIGHT_MM
+              value: "4.8"
+            - name: CAMERA_FOCAL_LENGTH_MM
+              value: "4.4"
+            # Bounded request concurrency; tile reads are never cached.
+            - name: CROPPER_WORKERS
+              value: "2"
+          resources:
+            requests:
+              memory: "4Gi"
+              cpu: "2000m"
+            limits:
+              memory: "16Gi"
+              cpu: "8000m"
+          volumeMounts:
+            - name: datapc-storage
+              mountPath: /datapc
+      volumes:
+        - name: datapc-storage
+          persistentVolumeClaim:
+            claimName: datapc-pvc

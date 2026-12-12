@@ -1,0 +1,165 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spark-master
+  namespace: drocas
+  labels:
+    app: spark-master
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: spark-master
+  template:
+    metadata:
+      labels:
+        app: spark-master
+    spec:
+      containers:
+        - name: spark-master
+          image: ggraja/geotrellis-spark-master:1.2
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 7077
+              name: master
+            - containerPort: 8080
+              name: webui
+          env:
+            - name: SPARK_MODE
+              value: "master"
+            - name: SPARK_MASTER_PORT
+              value: "7077"
+            - name: SPARK_MASTER_WEBUI_PORT
+              value: "8080"
+            - name: INIT_DAEMON_STEP
+              value: "setup_spark"
+          resources:
+            requests:
+              memory: "8Gi"
+              cpu: "4000m"
+            limits:
+              memory: "48Gi"
+              cpu: "16000m"
+          volumeMounts:
+            - name: datapc-storage
+              mountPath: /datapc
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 60
+            periodSeconds: 15
+          readinessProbe:
+            httpGet:
+              path: /
+              port: 8080
+            initialDelaySeconds: 30
+            periodSeconds: 10
+      volumes:
+        - name: datapc-storage
+          persistentVolumeClaim:
+            claimName: datapc-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-master
+  namespace: drocas
+  labels:
+    app: spark-master
+spec:
+  type: ClusterIP
+  selector:
+    app: spark-master
+  ports:
+    - name: master
+      port: 7077
+      targetPort: 7077
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-master-ui
+  namespace: drocas
+  labels:
+    app: spark-master
+spec:
+  type: NodePort
+  selector:
+    app: spark-master
+  ports:
+    - name: webui
+      port: 8080
+      targetPort: 8080
+      nodePort: 30088
+---
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: spark-worker
+  namespace: drocas
+  labels:
+    app: spark-worker
+spec:
+  replicas: 3
+  selector:
+    matchLabels:
+      app: spark-worker
+  template:
+    metadata:
+      labels:
+        app: spark-worker
+    spec:
+      containers:
+        - name: spark-worker
+          image: bde2020/spark-worker:3.0.1-hadoop3.2
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 8081
+              name: webui
+          env:
+            - name: SPARK_MASTER
+              value: "spark://spark-master.drocas.svc.cluster.local:7077"
+            - name: SPARK_WORKER_PORT
+              value: "7078"
+            - name: SPARK_WORKER_WEBUI_PORT
+              value: "8081"
+            - name: INIT_DAEMON_STEP
+              value: "setup_spark"
+          resources:
+            requests:
+              memory: "8Gi"
+              cpu: "4000m"
+            limits:
+              memory: "48Gi"
+              cpu: "16000m"
+          volumeMounts:
+            - name: datapc-storage
+              mountPath: /datapc
+          livenessProbe:
+            httpGet:
+              path: /
+              port: 8081
+            initialDelaySeconds: 60
+            periodSeconds: 20
+      volumes:
+        - name: datapc-storage
+          persistentVolumeClaim:
+            claimName: datapc-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: spark-worker
+  namespace: drocas
+  labels:
+    app: spark-worker
+spec:
+  type: NodePort
+  selector:
+    app: spark-worker
+  ports:
+    - name: webui
+      port: 8081
+      targetPort: 8081
+      nodePort: 30881

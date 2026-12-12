@@ -1,0 +1,6 @@
+/k8s/drocas.yaml
+/k8s/drocas.rendered.yaml
+/.venv/
+/data/SAT/
+/hbase_cropper/**/target/
+/scripts/__pycache__/

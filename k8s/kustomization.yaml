@@ -1,0 +1,13 @@
+apiVersion: kustomize.config.k8s.io/v1beta1
+kind: Kustomization
+
+namespace: drocas
+
+resources:
+  - namespace.yaml
+  - storage.yaml
+  - zookeeper.yaml
+  - hadoop.yaml
+  - hbase.yaml
+  - spark.yaml
+  - kafka.yaml

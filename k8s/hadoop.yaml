@@ -1,0 +1,199 @@
+apiVersion: apps/v1
+kind: Deployment
+metadata:
+  name: namenode
+  namespace: drocas
+  labels:
+    app: namenode
+spec:
+  replicas: 1
+  selector:
+    matchLabels:
+      app: namenode
+  template:
+    metadata:
+      labels:
+        app: namenode
+    spec:
+      containers:
+        - name: namenode
+          image: coomia/hadoop3.2-namenode:0.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9870
+              name: web
+            - containerPort: 9000
+              name: rpc
+          env:
+            - name: CLUSTER_NAME
+              value: "geomesa-hbase-cluster"
+            - name: CORE_CONF_fs_defaultFS
+              value: "hdfs://namenode.drocas.svc.cluster.local:9000"
+            - name: CORE_CONF_hadoop_http_staticuser_user
+              value: "root"
+            - name: CORE_CONF_hadoop_proxyuser_hue_hosts
+              value: "*"
+            - name: CORE_CONF_hadoop_proxyuser_hue_groups
+              value: "*"
+            - name: CORE_CONF_io_compression_codecs
+              value: "org.apache.hadoop.io.compress.SnappyCodec"
+            - name: HDFS_CONF_dfs_webhdfs_enabled
+              value: "true"
+            - name: HDFS_CONF_dfs_permissions_enabled
+              value: "false"
+            - name: HDFS_CONF_dfs_namenode_datanode_registration_ip___hostname___check
+              value: "false"
+            - name: HADOOP_OPTS
+              value: "-Ddfs.client.use.datanode.hostname=false -Ddfs.datanode.use.datanode.hostname=false"
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "1000m"
+            limits:
+              memory: "8Gi"
+              cpu: "4000m"
+          volumeMounts:
+            - name: namenode-storage
+              mountPath: /hadoop/dfs/name
+      volumes:
+        - name: namenode-storage
+          persistentVolumeClaim:
+            claimName: namenode-pvc
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: namenode
+  namespace: drocas
+  labels:
+    app: namenode
+spec:
+  type: ClusterIP
+  selector:
+    app: namenode
+  ports:
+    - name: rpc
+      port: 9000
+      targetPort: 9000
+    - name: web
+      port: 9870
+      targetPort: 9870
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: namenode-nodeport
+  namespace: drocas
+  labels:
+    app: namenode
+spec:
+  type: NodePort
+  selector:
+    app: namenode
+  ports:
+    - name: web
+      port: 9870
+      targetPort: 9870
+      nodePort: 30870
+---
+apiVersion: apps/v1
+kind: StatefulSet
+metadata:
+  name: datanode
+  namespace: drocas
+  labels:
+    app: datanode
+spec:
+  serviceName: datanode
+  replicas: 3
+  selector:
+    matchLabels:
+      app: datanode
+  template:
+    metadata:
+      labels:
+        app: datanode
+    spec:
+      containers:
+        - name: datanode
+          image: coomia/hadoop3.2-datanode:0.1
+          imagePullPolicy: IfNotPresent
+          ports:
+            - containerPort: 9864
+              name: web
+            - containerPort: 9866
+              name: data
+          env:
+            - name: SERVICE_PRECONDITION
+              value: "namenode.drocas.svc.cluster.local:9870"
+            - name: CLUSTER_NAME
+              value: "geomesa-hbase-cluster"
+            - name: CORE_CONF_fs_defaultFS
+              value: "hdfs://namenode.drocas.svc.cluster.local:9000"
+            - name: CORE_CONF_hadoop_http_staticuser_user
+              value: "root"
+            - name: CORE_CONF_hadoop_proxyuser_hue_hosts
+              value: "*"
+            - name: CORE_CONF_hadoop_proxyuser_hue_groups
+              value: "*"
+            - name: CORE_CONF_io_compression_codecs
+              value: "org.apache.hadoop.io.compress.SnappyCodec"
+            - name: HDFS_CONF_dfs_webhdfs_enabled
+              value: "true"
+            - name: HDFS_CONF_dfs_permissions_enabled
+              value: "false"
+            - name: HDFS_CONF_dfs_namenode_datanode_registration_ip___hostname___check
+              value: "false"
+            - name: HADOOP_OPTS
+              value: "-Ddfs.datanode.use.datanode.hostname=false -Ddfs.client.use.datanode.hostname=false"
+          resources:
+            requests:
+              memory: "2Gi"
+              cpu: "1000m"
+            limits:
+              memory: "8Gi"
+              cpu: "2000m"
+          volumeMounts:
+            - name: datanode-storage
+              mountPath: /hadoop/dfs/data
+  volumeClaimTemplates:
+    - metadata:
+        name: datanode-storage
+      spec:
+        accessModes: ["ReadWriteOnce"]
+        resources:
+          requests:
+            storage: 5Gi
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: datanode
+  namespace: drocas
+  labels:
+    app: datanode
+spec:
+  clusterIP: None
+  selector:
+    app: datanode
+  ports:
+    - name: data
+      port: 9866
+      targetPort: 9866
+---
+apiVersion: v1
+kind: Service
+metadata:
+  name: datanode-nodeport
+  namespace: drocas
+  labels:
+    app: datanode
+spec:
+  type: NodePort
+  selector:
+    app: datanode
+  ports:
+    - name: web
+      port: 9864
+      targetPort: 9864
+      nodePort: 30864
