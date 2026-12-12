@@ -1,0 +1,1 @@
+The cross-view change detection model used in DroCAS was originally released in: https://github.com/ghassengraja/SS-SwinX
